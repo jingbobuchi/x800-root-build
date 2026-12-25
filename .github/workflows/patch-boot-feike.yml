@@ -1,0 +1,48 @@
+name: patch-boot-feike
+on:
+  workflow_dispatch:
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lz4 qemu-user-static unzip xz-utils file
+
+      - name: Fetch fei-ke Magisk v28.0-mod and extract patcher
+        run: |
+          mkdir -p work/feike && cd work/feike
+          curl -sSL -o app.apk https://github.com/fei-ke/Magisk/releases/download/v28.0-mod/app-debug.apk
+          sha256sum app.apk | tee apk.sha256
+          unzip -q app.apk -d apk
+          mkdir -p patch && cd patch
+          cp ../apk/assets/boot_patch.sh ../apk/assets/util_functions.sh .
+          cp ../apk/lib/arm64-v8a/libmagiskboot.so magiskboot.arm64
+          cp ../apk/lib/arm64-v8a/libmagiskinit.so magiskinit
+          cp ../apk/lib/arm64-v8a/libmagisk.so magisk
+          cp ../apk/lib/arm64-v8a/libinit-ld.so init-ld
+          printf '#!/bin/bash\nexec qemu-aarch64-static "$(dirname "$0")/magiskboot.arm64" "$@"\n' > magiskboot
+          chmod 755 magiskboot magiskboot.arm64 magiskinit magisk init-ld
+          ./magiskboot 2>&1 | head -3
+
+      - name: Patch boot.img
+        run: |
+          cd work
+          lz4 -d -f ../inputs/boot.img.lz4 boot.img
+          cd feike/patch
+          export BOOTMODE=true PREINITDEVICE=cache KEEPVERITY=true KEEPFORCEENCRYPT=true PATCHVBMETAFLAG=false
+          bash boot_patch.sh "$GITHUB_WORKSPACE/work/boot.img"
+          ls -l new-boot.img
+          sha256sum new-boot.img | tee new-boot.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: new-boot-feike
+          path: |
+            work/feike/patch/new-boot.img
+            work/feike/patch/new-boot.sha256
+          compression-level: 0
